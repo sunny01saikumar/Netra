@@ -28,6 +28,11 @@ const FILTERS = [
   { key: "animal", label: "Animal" },
 ];
 
+function getSuppressionReason(evt: NetraEvent): string | null {
+  const reason = evt.attributes?.notification_suppression_reason;
+  return typeof reason === "string" && reason.length > 0 ? reason : null;
+}
+
 function formatTime(ts: number): string {
   try {
     return new Date(ts * 1000).toLocaleString();
@@ -40,6 +45,7 @@ export function EventsScreen() {
   const { api, subscribeWs, refreshUnackCount } = useAuth();
   const [events, setEvents] = useState<NetraEvent[]>([]);
   const [filter, setFilter] = useState("all");
+  const [showRepeats, setShowRepeats] = useState(false);
   const [selected, setSelected] = useState<NetraEvent | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -48,7 +54,7 @@ export function EventsScreen() {
   const loadEvents = useCallback(async () => {
     try {
       setError(null);
-      const list = await api.getEvents(60);
+      const list = await api.getEvents(120);
       setEvents(list);
       await refreshUnackCount();
     } catch (err) {
@@ -69,13 +75,19 @@ export function EventsScreen() {
     return unsub;
   }, [loadEvents, subscribeWs]);
 
+  const repeatCount = useMemo(
+    () => events.filter((e) => getSuppressionReason(e) !== null).length,
+    [events]
+  );
+
   const filtered = useMemo(() => {
-    if (filter === "all") return events;
-    if (filter === "unack") return events.filter((e) => !e.acknowledged);
-    return events.filter((e) =>
+    const base = showRepeats ? events : events.filter((e) => getSuppressionReason(e) === null);
+    if (filter === "all") return base;
+    if (filter === "unack") return base.filter((e) => !e.acknowledged);
+    return base.filter((e) =>
       `${e.class_name} ${e.object_type} ${e.model_id}`.toLowerCase().includes(filter)
     );
-  }, [events, filter]);
+  }, [events, filter, showRepeats]);
 
   const handleAck = async (eventId: string) => {
     try {
@@ -145,6 +157,14 @@ export function EventsScreen() {
               </Text>
             </Pressable>
           ))}
+          <Pressable
+            style={[styles.chip, showRepeats && styles.chipActive]}
+            onPress={() => setShowRepeats((v) => !v)}
+          >
+            <Text style={[styles.chipText, showRepeats && styles.chipTextActive]}>
+              {showRepeats ? "Showing Repeats" : `Repeats (${repeatCount})`}
+            </Text>
+          </Pressable>
         </ScrollView>
         <Pressable style={styles.ackAllBtn} onPress={handleAckAll}>
           <Ionicons name="checkmark-done" size={16} color={COLORS.brandEmerald} />
@@ -177,45 +197,57 @@ export function EventsScreen() {
             <Text style={styles.emptyText}>No matching events found.</Text>
           </View>
         }
-        renderItem={({ item }) => (
-          <Pressable style={styles.card} onPress={() => setSelected(item)}>
-            {item.snapshot_path ? (
-              <AuthImage path={item.snapshot_path} style={styles.thumb} />
-            ) : (
-              <View style={[styles.thumb, styles.thumbPlaceholder]}>
-                <Ionicons name="videocam" size={22} color={COLORS.textMuted} />
-              </View>
-            )}
-            <View style={styles.cardBody}>
-              <View style={styles.cardHead}>
-                <Text style={styles.classLabel}>
-                  {(item.person_name || item.class_name || item.object_type).toUpperCase()}
-                </Text>
-                <View
-                  style={[
-                    styles.statusPill,
-                    { backgroundColor: item.acknowledged ? COLORS.emeraldBg : COLORS.amberBg },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: item.acknowledged ? COLORS.brandEmerald : COLORS.amber,
-                      fontSize: 10,
-                      fontWeight: "700",
-                    }}
-                  >
-                    {item.acknowledged ? "ACK" : "NEW"}
-                  </Text>
+        renderItem={({ item }) => {
+          const isRepeat = getSuppressionReason(item) !== null;
+          return (
+            <Pressable style={styles.card} onPress={() => setSelected(item)}>
+              {item.snapshot_path ? (
+                <AuthImage path={item.snapshot_path} style={styles.thumb} />
+              ) : (
+                <View style={[styles.thumb, styles.thumbPlaceholder]}>
+                  <Ionicons name="videocam" size={22} color={COLORS.textMuted} />
                 </View>
+              )}
+              <View style={styles.cardBody}>
+                <View style={styles.cardHead}>
+                  <Text style={styles.classLabel}>
+                    {(item.person_name || item.class_name || item.object_type).toUpperCase()}
+                  </Text>
+                  <View style={styles.pillsRow}>
+                    {isRepeat && (
+                      <View style={[styles.statusPill, { backgroundColor: COLORS.cyanBg }]}>
+                        <Text style={{ color: COLORS.brandCyan, fontSize: 10, fontWeight: "700" }}>
+                          REPEAT
+                        </Text>
+                      </View>
+                    )}
+                    <View
+                      style={[
+                        styles.statusPill,
+                        { backgroundColor: item.acknowledged ? COLORS.emeraldBg : COLORS.amberBg },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: item.acknowledged ? COLORS.brandEmerald : COLORS.amber,
+                          fontSize: 10,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {item.acknowledged ? "ACK" : "NEW"}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+                <Text style={styles.metaLine}>
+                  {item.camera_id} · {Math.round((item.confidence || 0) * 100)}% ·{" "}
+                  {item.model_id.replace(/_/g, " ")}
+                </Text>
+                <Text style={styles.timeLine}>{formatTime(item.start_time)}</Text>
               </View>
-              <Text style={styles.metaLine}>
-                {item.camera_id} · {Math.round((item.confidence || 0) * 100)}% ·{" "}
-                {item.model_id.replace(/_/g, " ")}
-              </Text>
-              <Text style={styles.timeLine}>{formatTime(item.start_time)}</Text>
-            </View>
-          </Pressable>
-        )}
+            </Pressable>
+          );
+        }}
       />
 
       <Modal visible={Boolean(selected)} animationType="slide" onRequestClose={() => setSelected(null)}>
@@ -245,6 +277,11 @@ export function EventsScreen() {
                 </Text>
                 <Text style={styles.detailLine}>Model: {selected.model_id}</Text>
                 <Text style={styles.detailLine}>Time: {formatTime(selected.start_time)}</Text>
+                {getSuppressionReason(selected) && (
+                  <Text style={styles.detailLine}>
+                    Suppression: {getSuppressionReason(selected)}
+                  </Text>
+                )}
               </View>
               <View style={styles.actionsRow}>
                 {!selected.acknowledged && (
@@ -331,6 +368,7 @@ const styles = StyleSheet.create({
   thumbPlaceholder: { alignItems: "center", justifyContent: "center" },
   cardBody: { flex: 1, gap: 4 },
   cardHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  pillsRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   classLabel: { color: COLORS.textPrimary, fontSize: 14, fontWeight: "800" },
   statusPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
   metaLine: { color: COLORS.textSecondary, fontSize: 12 },
