@@ -1,0 +1,184 @@
+export interface AuthLoginResponse {
+  access_token?: string;
+  token_type?: string;
+  challenge?: string;
+}
+
+export interface ModelRuntimeStatus {
+  backend: string;
+  frames_processed: number;
+  last_inference_ms: number | null;
+  error: string | null;
+  variant: string | null;
+  fallback_reason: string | null;
+  cpu_failover_active: boolean;
+  fps_last_minute: number;
+  application_busy_percent: number;
+}
+
+export interface CameraHealthEntry {
+  connected: boolean;
+  state: string;
+  frame_age_seconds: number | null;
+  frames_captured: number;
+  capture_fps_10s: number;
+  ai_submission_fps_10s: number;
+  reconnects: number;
+  last_error: string | null;
+  processing_fps: number;
+  monitoring_active: boolean;
+}
+
+export interface SystemMetrics {
+  cpu_percent: number;
+  memory_percent: number;
+  memory_used_mb: number;
+  memory_total_mb: number;
+  disk_percent: number;
+  disk_used_gb: number;
+  disk_total_gb: number;
+  cpu_temp?: string | null;
+  thermal_throttling?: boolean;
+}
+
+export interface WatchdogAlert {
+  alert: string;
+  active_for_seconds: number;
+  severity: string;
+}
+
+export interface HailoStatus {
+  active: boolean;
+  board: string;
+  architecture: string;
+  compute_tops: number;
+  device_name: string;
+  driver_status: string;
+  firmware_version: string;
+  utilization_percent: number;
+  fps: number;
+  latency_ms: number;
+  frames_processed: number;
+  active_models: string[];
+}
+
+export interface SystemHealthResponse {
+  status: string;
+  ai_worker_alive: boolean;
+  models: Record<string, ModelRuntimeStatus>;
+  selected_models: string[];
+  camera_status: Record<string, CameraHealthEntry>;
+  hailo: HailoStatus;
+  watchdog?: {
+    enabled: boolean;
+    active_alerts: WatchdogAlert[];
+  };
+  device_id: string;
+  hostname: string;
+  site_name: string;
+  cameras_configured: number;
+  cameras_enabled: number;
+  inference_backend: string;
+  uptime_seconds: number;
+  events_today: number;
+  metrics: SystemMetrics;
+}
+
+export interface CameraConfigItem {
+  id: string;
+  name: string;
+  rtsp_url: string;
+  enabled: boolean;
+  processing_fps: number;
+  model_ids: string[];
+  selected_model_ids: string[];
+  monitoring_active: boolean;
+  connected: boolean;
+  frames_captured: number;
+  night_mode?: string;
+}
+
+export interface NetraEvent {
+  event_id: string;
+  camera_id: string;
+  object_id?: number | null;
+  event_type: string;
+  object_type: string;
+  class_name: string;
+  model_id: string;
+  person_name?: string | null;
+  identity_status?: string | null;
+  attributes?: Record<string, unknown>;
+  start_time: number;
+  end_time?: number | null;
+  duration?: number | null;
+  confidence: number;
+  snapshot_path?: string | null;
+  clip_path?: string | null;
+  status: string;
+  acknowledged: boolean;
+  severity: string;
+  is_loitering?: boolean;
+  resolution_status?: string;
+  created_at?: string;
+}
+
+export interface RegisteredModel {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  category: string;
+  model_type: string;
+  hailo_only: boolean;
+  available: boolean;
+  supports_hailo: boolean;
+  default_variant: string | null;
+  camera_calibration: boolean;
+}
+
+export interface LiveDiagnosticsResponse {
+  timestamp: string;
+  system: {
+    device_id: string;
+    site_name: string;
+    hostname: string;
+    python: string;
+    platform: string;
+    checkout_revision: string;
+    interface_addresses: string[];
+    uptime_seconds: number;
+  };
+  health: SystemHealthResponse;
+  storage?: {
+    disk_percent?: number;
+    snapshot_bytes?: number;
+    snapshot_files?: number;
+  };
+  db?: {
+    dialect: string;
+    counts?: {
+      events?: number;
+      detections?: number;
+      notifications?: number;
+      known_people?: number;
+    };
+  };
+}
+
+export interface SnoozeItem {
+  camera_id?: string | null;
+  until?: number;
+  minutes_remaining?: number;
+  reason?: string;
+}
+
+export interface WsStreamMessage {
+  type?: string;
+  event?: NetraEvent;
+  event_id?: string;
+  camera_id?: string;
+  class_name?: string;
+  severity?: string;
+  [key: string]: unknown;
+}
