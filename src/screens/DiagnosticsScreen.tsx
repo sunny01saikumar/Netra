@@ -12,8 +12,15 @@ import { useAuth } from "../context/AuthContext";
 import { COLORS } from "../theme/colors";
 import { LiveDiagnosticsResponse } from "../types/netra";
 
+function formatUptime(seconds?: number): string {
+  if (typeof seconds !== "number" || seconds < 0) return "--";
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+}
+
 export function DiagnosticsScreen() {
-  const { api, serverUrl, signOut } = useAuth();
+  const { api, signOut } = useAuth();
   const [diag, setDiag] = useState<LiveDiagnosticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -25,7 +32,7 @@ export function DiagnosticsScreen() {
       const data = await api.getLiveDiagnostics(60);
       setDiag(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load diagnostics");
+      setError(err instanceof Error ? err.message : "Failed to load system status");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -43,6 +50,11 @@ export function DiagnosticsScreen() {
       </View>
     );
   }
+
+  const onlineCameras = diag?.health?.camera_status
+    ? Object.values(diag.health.camera_status).filter((c) => c.connected).length
+    : 0;
+  const totalCameras = diag?.health?.cameras_enabled ?? 0;
 
   return (
     <ScrollView
@@ -66,31 +78,30 @@ export function DiagnosticsScreen() {
       )}
 
       <View style={styles.card}>
-        <Text style={styles.title}>Connected Netra Edge Server</Text>
-        <Text style={styles.line}>URL: {serverUrl}</Text>
-        <Text style={styles.line}>Device ID: {diag?.system?.device_id || "--"}</Text>
-        <Text style={styles.line}>Hostname: {diag?.system?.hostname || "--"}</Text>
-        <Text style={styles.line}>Platform: {diag?.system?.platform || "--"}</Text>
-        <Text style={styles.line}>Python: {diag?.system?.python || "--"}</Text>
-        <Text style={styles.line}>Revision: {diag?.system?.checkout_revision || "--"}</Text>
+        <Text style={styles.title}>System Status</Text>
         <Text style={styles.line}>
-          IPs: {(diag?.system?.interface_addresses || []).join(", ") || "--"}
+          Service: {diag?.health?.status === "healthy" ? "Online" : diag ? "Check Status" : "--"}
+        </Text>
+        <Text style={styles.line}>
+          AI Engine: {diag?.health?.ai_worker_alive ? "Running" : diag ? "Stopped" : "--"}
+        </Text>
+        <Text style={styles.line}>
+          Active Cameras: {diag ? `${onlineCameras} / ${totalCameras}` : "--"}
+        </Text>
+        <Text style={styles.line}>
+          Uptime: {formatUptime(diag?.health?.uptime_seconds ?? diag?.system?.uptime_seconds)}
         </Text>
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.title}>Accelerator & Database</Text>
-        <Text style={styles.line}>
-          Hailo NPU: {diag?.health?.hailo?.active ? diag.health.hailo.board : "Inactive (CPU fallback)"}
-        </Text>
-        <Text style={styles.line}>DB Dialect: {diag?.db?.dialect || "--"}</Text>
+        <Text style={styles.title}>Activity Summary</Text>
         <Text style={styles.line}>Events stored: {diag?.db?.counts?.events ?? "--"}</Text>
         <Text style={styles.line}>Detections stored: {diag?.db?.counts?.detections ?? "--"}</Text>
         <Text style={styles.line}>Known people: {diag?.db?.counts?.known_people ?? "--"}</Text>
       </View>
 
       <Pressable style={styles.logoutBtn} onPress={signOut}>
-        <Text style={styles.logoutText}>Sign Out / Switch Netra Server</Text>
+        <Text style={styles.logoutText}>Sign Out</Text>
       </Pressable>
     </ScrollView>
   );
