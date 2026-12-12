@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../context/AuthContext";
 import { COLORS } from "../theme/colors";
@@ -21,18 +21,54 @@ export function LiveCameraCard({
   onPress,
 }: LiveCameraCardProps) {
   const { api } = useAuth();
-  const [tick, setTick] = useState(() => Date.now());
+  const [frameUri, setFrameUri] = useState<string | null>(null);
   const [localPaused, setLocalPaused] = useState(false);
-  const [hasError, setHasError] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
 
   const isPaused = paused || localPaused || !camera.enabled;
 
   useEffect(() => {
     if (isPaused) return;
-    setTick(Date.now());
-    const id = setInterval(() => setTick(Date.now()), refreshMs);
-    return () => clearInterval(id);
-  }, [isPaused, refreshMs, camera.id]);
+    let cancelled = false;
+    let activeController: AbortController | null = null;
+
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        if (cancelled) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+
+    (async () => {
+      while (!cancelled) {
+        activeController = new AbortController();
+        try {
+          const dataUri = await api.fetchCameraFrameDataUri(
+            camera.id,
+            true,
+            activeController.signal
+          );
+          if (!cancelled) {
+            setFrameUri(dataUri);
+            setReconnecting(false);
+          }
+          await sleep(refreshMs);
+        } catch {
+          if (!cancelled) {
+            setReconnecting(true);
+            await sleep(Math.max(1500, refreshMs));
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      activeController?.abort();
+    };
+  }, [api, isPaused, refreshMs, camera.id]);
 
   const online = health ? health.connected : camera.connected;
   const fps = health?.capture_fps_10s ?? camera.processing_fps;
@@ -69,21 +105,21 @@ export function LiveCameraCard({
       </View>
 
       <View style={styles.imageBox}>
-        <Image
-          source={api.getCameraFrameSource(camera.id, tick, !isPaused)}
-          style={styles.image}
-          resizeMode="cover"
-          onLoad={() => setHasError(false)}
-          onError={() => setHasError(true)}
-        />
+        {frameUri ? (
+          <Image source={{ uri: frameUri }} style={styles.image} resizeMode="cover" fadeDuration={0} />
+        ) : (
+          <View style={styles.placeholder}>
+            <ActivityIndicator color={COLORS.brandCyan} />
+          </View>
+        )}
         {isPaused && (
           <View style={styles.overlayBadge}>
             <Text style={styles.overlayText}>PAUSED</Text>
           </View>
         )}
-        {hasError && !isPaused && (
+        {!isPaused && reconnecting && !frameUri && (
           <View style={styles.overlayBadge}>
-            <Text style={styles.overlayText}>CONNECTING...</Text>
+            <Text style={styles.overlayText}>RECONNECTING...</Text>
           </View>
         )}
       </View>
@@ -169,6 +205,11 @@ const styles = StyleSheet.create({
   image: {
     width: "100%",
     height: "100%",
+  },
+  placeholder: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
   overlayBadge: {
     position: "absolute",

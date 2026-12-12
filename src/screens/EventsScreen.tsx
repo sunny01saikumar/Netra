@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Modal,
   Pressable,
   RefreshControl,
@@ -13,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { AuthImage } from "../components/AuthImage";
 import { useAuth } from "../context/AuthContext";
 import { COLORS } from "../theme/colors";
 import { NetraEvent } from "../types/netra";
@@ -180,7 +180,7 @@ export function EventsScreen() {
         renderItem={({ item }) => (
           <Pressable style={styles.card} onPress={() => setSelected(item)}>
             {item.snapshot_path ? (
-              <Image source={api.getSnapshotSource(item.snapshot_path)} style={styles.thumb} />
+              <AuthImage path={item.snapshot_path} style={styles.thumb} />
             ) : (
               <View style={[styles.thumb, styles.thumbPlaceholder]}>
                 <Ionicons name="videocam" size={22} color={COLORS.textMuted} />
@@ -231,8 +231,8 @@ export function EventsScreen() {
             </View>
             <ScrollView contentContainerStyle={styles.modalBody}>
               {selected.snapshot_path && (
-                <Image
-                  source={api.getSnapshotSource(selected.snapshot_path)}
+                <AuthImage
+                  path={selected.snapshot_path}
                   style={styles.fullSnap}
                   resizeMode="contain"
                 />

@@ -8,6 +8,27 @@ import {
   SystemHealthResponse,
 } from "../types/netra";
 
+const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const len = bytes.length;
+  const parts: string[] = [];
+  for (let i = 0; i < len; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < len ? bytes[i + 1] : 0;
+    const b2 = i + 2 < len ? bytes[i + 2] : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    parts.push(
+      BASE64_CHARS[(triplet >> 18) & 63] +
+        BASE64_CHARS[(triplet >> 12) & 63] +
+        (i + 1 < len ? BASE64_CHARS[(triplet >> 6) & 63] : "=") +
+        (i + 2 < len ? BASE64_CHARS[triplet & 63] : "=")
+    );
+  }
+  return parts.join("");
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -19,6 +40,7 @@ export class ApiError extends Error {
 export class NetraApiClient {
   private baseUrl: string;
   private token: string | null;
+  private snapshotCache = new Map<string, string>();
 
   constructor(baseUrl: string, token: string | null = null) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
@@ -27,10 +49,12 @@ export class NetraApiClient {
 
   setBaseUrl(baseUrl: string): void {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.snapshotCache.clear();
   }
 
   setToken(token: string | null): void {
     this.token = token;
+    if (!token) this.snapshotCache.clear();
   }
 
   getBaseUrl(): string {
@@ -41,23 +65,65 @@ export class NetraApiClient {
     return this.token ? { Authorization: `Bearer ${this.token}` } : {};
   }
 
-  getCameraFrameSource(cameraId: string, cacheBust: number, liveOnly = true) {
-    const encodedId = encodeURIComponent(cameraId);
-    return {
-      uri: `${this.baseUrl}/api/v1/cameras/${encodedId}/frame?live_only=${liveOnly ? "true" : "false"}&t=${cacheBust}`,
-      headers: this.getAuthHeaders(),
-    };
+  private async fetchBinaryDataUri(
+    path: string,
+    timeoutMs = 10000,
+    externalSignal?: AbortSignal
+  ): Promise<string> {
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort);
+      }
+    }
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        headers: this.getAuthHeaders(),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new ApiError(`HTTP ${res.status}`, res.status);
+      }
+      const buf = await res.arrayBuffer();
+      const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/jpeg";
+      const b64 = arrayBufferToBase64(buf);
+      return `data:${contentType};base64,${b64}`;
+    } finally {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
+    }
   }
 
-  getSnapshotSource(snapshotPath: string) {
+  async fetchCameraFrameDataUri(
+    cameraId: string,
+    liveOnly = true,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const encodedId = encodeURIComponent(cameraId);
+    const path = `/api/v1/cameras/${encodedId}/frame?live_only=${liveOnly ? "true" : "false"}&t=${Date.now()}`;
+    return this.fetchBinaryDataUri(path, 9000, signal);
+  }
+
+  async fetchSnapshotDataUri(snapshotPath: string, signal?: AbortSignal): Promise<string> {
     const cleaned = snapshotPath.replace(/^\/+/, "");
     const path = cleaned.startsWith("api/v1/snapshots/")
       ? `/${cleaned}`
       : `/api/v1/snapshots/${cleaned}`;
-    return {
-      uri: `${this.baseUrl}${path}`,
-      headers: this.getAuthHeaders(),
-    };
+    const cached = this.snapshotCache.get(path);
+    if (cached) return cached;
+    const dataUri = await this.fetchBinaryDataUri(path, 12000, signal);
+    if (this.snapshotCache.size >= 40) {
+      const oldestKey = this.snapshotCache.keys().next().value;
+      if (oldestKey) this.snapshotCache.delete(oldestKey);
+    }
+    this.snapshotCache.set(path, dataUri);
+    return dataUri;
   }
 
   private async request<T>(path: string, init: RequestInit = {}, timeoutMs = 10000): Promise<T> {

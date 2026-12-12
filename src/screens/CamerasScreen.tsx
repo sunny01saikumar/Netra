@@ -29,7 +29,7 @@ export function CamerasScreen() {
   const [refreshMs, setRefreshMs] = useState(2000);
   const [pausedAll, setPausedAll] = useState(false);
   const [selected, setSelected] = useState<CameraConfigItem | null>(null);
-  const [modalTick, setModalTick] = useState(() => Date.now());
+  const [modalFrameUri, setModalFrameUri] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,11 +53,29 @@ export function CamerasScreen() {
   }, [loadCameras]);
 
   useEffect(() => {
-    if (!selected) return;
-    setModalTick(Date.now());
-    const id = setInterval(() => setModalTick(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [selected]);
+    if (!selected) {
+      setModalFrameUri(null);
+      return;
+    }
+    let cancelled = false;
+    let controller: AbortController | null = null;
+    (async () => {
+      while (!cancelled) {
+        controller = new AbortController();
+        try {
+          const uri = await api.fetchCameraFrameDataUri(selected.id, true, controller.signal);
+          if (!cancelled) setModalFrameUri(uri);
+        } catch {
+          // Retry on next tick
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
+  }, [api, selected]);
 
   if (loading && cameras.length === 0) {
     return (
@@ -146,11 +164,18 @@ export function CamerasScreen() {
 
             <ScrollView contentContainerStyle={styles.modalBody}>
               <View style={styles.modalImageWrap}>
-                <Image
-                  source={api.getCameraFrameSource(selected.id, modalTick, true)}
-                  style={styles.modalImage}
-                  resizeMode="contain"
-                />
+                {modalFrameUri ? (
+                  <Image
+                    source={{ uri: modalFrameUri }}
+                    style={styles.modalImage}
+                    resizeMode="contain"
+                    fadeDuration={0}
+                  />
+                ) : (
+                  <View style={styles.center}>
+                    <ActivityIndicator color={COLORS.brandCyan} />
+                  </View>
+                )}
               </View>
 
               <View style={styles.detailCard}>
