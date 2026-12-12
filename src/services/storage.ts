@@ -6,7 +6,8 @@ const TOKEN_KEY = "netra_auth_token";
 const SERVER_URL_KEY = "netra_active_server_url";
 const SAVED_SERVERS_KEY = "netra_saved_servers";
 
-export const DEFAULT_SERVER_URL = "http://100.113.88.61:8000";
+export const DEFAULT_SERVER_URL = "https://pi.tail8ea7a1.ts.net";
+const LEGACY_PRIVATE_URL = "http://100.113.88.61:8000";
 
 export async function saveToken(token: string): Promise<void> {
   if (Platform.OS === "web") {
@@ -48,7 +49,7 @@ export function normalizeServerUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `http://${trimmed}`;
+  return `https://${trimmed}`;
 }
 
 export async function saveActiveServerUrl(url: string): Promise<string> {
@@ -62,7 +63,12 @@ export async function saveActiveServerUrl(url: string): Promise<string> {
 
 export async function loadActiveServerUrl(): Promise<string> {
   const stored = await AsyncStorage.getItem(SERVER_URL_KEY);
-  return stored ? normalizeServerUrl(stored) : DEFAULT_SERVER_URL;
+  const normalized = stored ? normalizeServerUrl(stored) : "";
+  if (!normalized || normalized === LEGACY_PRIVATE_URL) {
+    await saveActiveServerUrl(DEFAULT_SERVER_URL);
+    return DEFAULT_SERVER_URL;
+  }
+  return normalized;
 }
 
 export async function loadSavedServers(): Promise<string[]> {
@@ -71,7 +77,14 @@ export async function loadSavedServers(): Promise<string[]> {
     if (!raw) return [DEFAULT_SERVER_URL];
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.filter((x): x is string => typeof x === "string" && x.length > 0);
+      const cleaned = parsed.filter(
+        (x): x is string => typeof x === "string" && x.length > 0 && x !== LEGACY_PRIVATE_URL
+      );
+      if (cleaned.length > 0) {
+        return cleaned.includes(DEFAULT_SERVER_URL)
+          ? cleaned
+          : [DEFAULT_SERVER_URL, ...cleaned];
+      }
     }
   } catch {
     // Ignore malformed JSON

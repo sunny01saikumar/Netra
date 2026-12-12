@@ -4,7 +4,7 @@ React Native (Expo + TypeScript) mobile companion application for **Netra Edge A
 
 ## Features
 
-- **Multi-Device Server Connection:** Connect to any Netra Edge AI server over LAN, Tailscale (`http://100.113.88.61:8000`), or Tailscale Funnel HTTPS, with saved server history and Email MFA/OTP support.
+- **Global HTTPS Connection by Default:** Connects directly to `https://pi.tail8ea7a1.ts.net` over public HTTPS (Tailscale Funnel) on any Wi-Fi or 4G/5G network without needing VPN or manual IP pinging, with an optional **Switch Server** toggle and Email MFA/OTP support.
 - **Animated Netra Identity:** Animated scanning Netra eye emblem (`react-native-svg` + `Animated`) matching the Netra web dashboard.
 - **Live Overview:** Real-time camera availability, events today, unacknowledged alerts, CPU/RAM/Disk/Temperature telemetry, Security Mode (`AWAY` / `HOME` / `NIGHT`), and 30-minute Alert Snooze.
 - **Live Cameras:** Auto-refreshing authenticated camera feeds (`1s` / `2s` / `5s`), Pause/Resume controls, and per-camera pipeline diagnostics modal.
