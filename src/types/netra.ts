@@ -182,3 +182,95 @@ export interface WsStreamMessage {
   severity?: string;
   [key: string]: unknown;
 }
+
+export interface NvrChannel {
+  id: number;
+  track_id: number;
+  name: string;
+  ip: string;
+  model?: string;
+  online: boolean;
+}
+
+export interface NvrStorageInfo {
+  total_mb: number;
+  free_mb: number;
+  used_mb: number;
+  used_percent: number;
+  total_human: string;
+  free_human: string;
+  used_human: string;
+  status: string;
+}
+
+export interface NvrStatusResponse {
+  connected: boolean;
+  device_name?: string;
+  model?: string;
+  manufacturer?: string;
+  firmware?: string;
+  local_time?: string;
+  error?: string;
+  storage?: NvrStorageInfo;
+  channels: NvrChannel[];
+}
+
+export interface NvrSegment {
+  index: number;
+  track_id: number;
+  name: string;
+  start_time: string;
+  end_time: string;
+  start_display: string;
+  end_display: string;
+  start_clock: string;
+  end_clock: string;
+  duration_seconds: number;
+  size_bytes: number;
+  size_human: string;
+  playback_uri: string;
+  hour_buckets: number[];
+}
+
+export interface NvrHourBucket {
+  hour: number;
+  label: string;
+  has_recording: boolean;
+  segment_count: number;
+  approx_bytes: number;
+}
+
+export interface NvrRecordingsResponse {
+  channel_id: number;
+  track_id: number;
+  date: string;
+  start_time: string;
+  end_time: string;
+  segment_count: number;
+  total_bytes: number;
+  total_size_human: string;
+  total_duration_seconds: number;
+  hourly_summary: NvrHourBucket[];
+  segments: NvrSegment[];
+}
+
+export interface NvrDownloadTicketRequest {
+  channel: number;
+  date: string;
+  mode: "full_day" | "range" | "segment";
+  start_time?: string;
+  end_time?: string;
+  playback_uri?: string;
+  segment_index?: number;
+  trim_to_range?: boolean;
+}
+
+export interface NvrDownloadTicketResponse {
+  ticket: string;
+  download_url: string;
+  filename: string;
+  segment_count: number;
+  estimated_bytes: number;
+  estimated_size_human: string;
+  expires_in_seconds: number;
+}

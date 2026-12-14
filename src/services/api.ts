@@ -3,6 +3,10 @@ import {
   CameraConfigItem,
   LiveDiagnosticsResponse,
   NetraEvent,
+  NvrDownloadTicketRequest,
+  NvrDownloadTicketResponse,
+  NvrRecordingsResponse,
+  NvrStatusResponse,
   RegisteredModel,
   SnoozeItem,
   SystemHealthResponse,
@@ -274,5 +278,38 @@ export class NetraApiClient {
 
   async clearSnoozes(): Promise<void> {
     await this.request("/api/v1/alerts/snooze", { method: "DELETE" });
+  }
+
+  async getNvrStatus(): Promise<NvrStatusResponse> {
+    return this.request("/api/v1/nvr/status", {}, 15000);
+  }
+
+  async getNvrRecordings(
+    channel: number,
+    date: string,
+    startTime = "00:00",
+    endTime = "23:59"
+  ): Promise<NvrRecordingsResponse> {
+    const q = new URLSearchParams({
+      channel: String(channel),
+      date,
+      start_time: startTime,
+      end_time: endTime,
+    });
+    return this.request(`/api/v1/nvr/recordings?${q.toString()}`, {}, 20000);
+  }
+
+  async createNvrDownloadTicket(
+    payload: NvrDownloadTicketRequest
+  ): Promise<NvrDownloadTicketResponse> {
+    return this.request(
+      "/api/v1/nvr/download-ticket",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      20000
+    );
   }
 }

@@ -11,13 +11,15 @@ import { EventsScreen } from "./src/screens/EventsScreen";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { ModelsScreen } from "./src/screens/ModelsScreen";
 import { OverviewScreen } from "./src/screens/OverviewScreen";
+import { PlaybackScreen } from "./src/screens/PlaybackScreen";
 import { COLORS } from "./src/theme/colors";
 
-type TabKey = "overview" | "cameras" | "events" | "models" | "system";
+type TabKey = "overview" | "cameras" | "playback" | "events" | "models" | "system";
 
 const TABS: Array<{ key: TabKey; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { key: "overview", label: "Overview", icon: "grid-outline" },
   { key: "cameras", label: "Cameras", icon: "videocam-outline" },
+  { key: "playback", label: "Playback", icon: "cloud-download-outline" },
   { key: "events", label: "Events", icon: "notifications-outline" },
   { key: "models", label: "Models", icon: "hardware-chip-outline" },
   { key: "system", label: "System", icon: "pulse-outline" },
@@ -90,6 +92,7 @@ function MainShell() {
         )}
         {tab === "overview" && <OverviewScreen />}
         {tab === "cameras" && <CamerasScreen />}
+        {tab === "playback" && <PlaybackScreen />}
         {tab === "events" && <EventsScreen />}
         {tab === "models" && <ModelsScreen />}
         {tab === "system" && <DiagnosticsScreen />}
@@ -194,6 +197,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   badgeText: { color: "#fff", fontSize: 9, fontWeight: "800" },
-  tabLabel: { color: COLORS.textMuted, fontSize: 10, fontWeight: "600" },
+  tabLabel: { color: COLORS.textMuted, fontSize: 9, fontWeight: "600" },
   tabLabelActive: { color: COLORS.brandCyan },
 });
