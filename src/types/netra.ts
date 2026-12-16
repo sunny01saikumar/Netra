@@ -255,7 +255,9 @@ export interface NvrRecordingsResponse {
 }
 
 export interface NvrDownloadTicketRequest {
-  channel: number;
+  camera_id?: string;
+  nvr_id?: string;
+  channel?: number;
   date: string;
   mode: "full_day" | "range" | "segment";
   start_time?: string;
@@ -269,8 +271,31 @@ export interface NvrDownloadTicketResponse {
   ticket: string;
   download_url: string;
   filename: string;
+  camera_id?: string | null;
+  nvr_id?: string | null;
+  channel?: number;
   segment_count: number;
   estimated_bytes: number;
   estimated_size_human: string;
   expires_in_seconds: number;
+}
+
+export interface NvrCameraItem {
+  camera_id: string;
+  camera_name: string;
+  enabled: boolean;
+  mapped: boolean;
+  nvr_id?: string | null;
+  nvr_name?: string | null;
+  nvr_model?: string | null;
+  nvr_connected: boolean;
+  nvr_local_time?: string | null;
+  nvr_storage?: NvrStorageInfo | null;
+  nvr_channel?: number | null;
+  nvr_channel_name?: string | null;
+  nvr_channel_online: boolean;
+}
+
+export interface NvrCamerasResponse {
+  cameras: NvrCameraItem[];
 }

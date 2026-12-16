@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,7 +14,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../context/AuthContext";
 import { COLORS } from "../theme/colors";
-import { NvrRecordingsResponse, NvrStatusResponse } from "../types/netra";
+import { NvrCameraItem, NvrRecordingsResponse } from "../types/netra";
 
 function dateFromDaysAgo(daysAgo: number): string {
   const d = new Date(Date.now() - daysAgo * 86400000);
@@ -56,29 +56,43 @@ const TIME_WINDOWS = [
 
 export function PlaybackScreen() {
   const { api } = useAuth();
-  const [nvrStatus, setNvrStatus] = useState<NvrStatusResponse | null>(null);
+  const [cameras, setCameras] = useState<NvrCameraItem[]>([]);
+  const [selectedCamId, setSelectedCamId] = useState<string>("CAM02");
   const [recordings, setRecordings] = useState<NvrRecordingsResponse | null>(null);
-  const [selectedChannel, setSelectedChannel] = useState<number>(2);
   const [dateStr, setDateStr] = useState<string>(() => dateFromDaysAgo(0));
   const [startTime, setStartTime] = useState<string>("00:00");
   const [endTime, setEndTime] = useState<string>("23:59");
-  const [loadingStatus, setLoadingStatus] = useState<boolean>(true);
+  const [loadingList, setLoadingList] = useState<boolean>(true);
   const [loadingRec, setLoadingRec] = useState<boolean>(false);
   const [downloadingKey, setDownloadingKey] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
+  const selectedCam = useMemo(
+    () => cameras.find((c) => c.camera_id === selectedCamId) || null,
+    [cameras, selectedCamId]
+  );
+
   const searchRecordings = useCallback(
-    async (ch: number, dt: string, st: string, et: string) => {
+    async (camItem: NvrCameraItem | null, dt: string, st: string, et: string) => {
+      if (!camItem || !camItem.mapped) {
+        setRecordings(null);
+        return;
+      }
       setLoadingRec(true);
       setError(null);
       try {
-        const res = await api.getNvrRecordings(ch, dt, st || "00:00", et || "23:59");
+        const res = await api.getNvrRecordingsByCamera(
+          camItem.camera_id,
+          dt,
+          st || "00:00",
+          et || "23:59"
+        );
         setRecordings(res);
       } catch (err) {
         setRecordings(null);
-        setError(err instanceof Error ? err.message : "Failed to load NVR recordings");
+        setError(err instanceof Error ? err.message : "Failed to load camera recordings");
       } finally {
         setLoadingRec(false);
       }
@@ -87,25 +101,28 @@ export function PlaybackScreen() {
   );
 
   const loadInitial = useCallback(async () => {
-    setLoadingStatus(true);
+    setLoadingList(true);
     setError(null);
     try {
-      const st = await api.getNvrStatus();
-      setNvrStatus(st);
-      if (st.connected && st.channels && st.channels.length > 0) {
-        const preferred =
-          st.channels.find((c) => c.id === 2 && c.online) ||
-          st.channels.find((c) => c.online) ||
-          st.channels[0];
-        setSelectedChannel(preferred.id);
-        await searchRecordings(preferred.id, dateStr, startTime, endTime);
+      const data = await api.getNvrCameras();
+      const list = data.cameras || [];
+      setCameras(list);
+      const preferred =
+        list.find((c) => c.camera_id === selectedCamId && c.mapped) ||
+        list.find((c) => c.camera_id === "CAM02" && c.mapped) ||
+        list.find((c) => c.mapped) ||
+        list[0] ||
+        null;
+      if (preferred) {
+        setSelectedCamId(preferred.camera_id);
+        await searchRecordings(preferred, dateStr, startTime, endTime);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reach NVR");
+      setError(err instanceof Error ? err.message : "Failed to load cameras");
     } finally {
-      setLoadingStatus(false);
+      setLoadingList(false);
     }
-  }, [api, dateStr, endTime, searchRecordings, startTime]);
+  }, [api, dateStr, endTime, searchRecordings, selectedCamId, startTime]);
 
   useEffect(() => {
     loadInitial();
@@ -117,20 +134,22 @@ export function PlaybackScreen() {
     setRefreshing(false);
   }, [loadInitial]);
 
-  const handleSelectChannel = (chId: number) => {
-    setSelectedChannel(chId);
-    searchRecordings(chId, dateStr, startTime, endTime);
+  const handleSelectCamera = (cam: NvrCameraItem) => {
+    setSelectedCamId(cam.camera_id);
+    setNotice(null);
+    setError(null);
+    searchRecordings(cam, dateStr, startTime, endTime);
   };
 
   const handleSelectDate = (nextDate: string) => {
     setDateStr(nextDate);
-    searchRecordings(selectedChannel, nextDate, startTime, endTime);
+    searchRecordings(selectedCam, nextDate, startTime, endTime);
   };
 
   const handleSelectWindow = (st: string, et: string) => {
     setStartTime(st);
     setEndTime(et);
-    searchRecordings(selectedChannel, dateStr, st, et);
+    searchRecordings(selectedCam, dateStr, st, et);
   };
 
   const startDownload = async (
@@ -138,6 +157,7 @@ export function PlaybackScreen() {
     extra: { playback_uri?: string; segment_index?: number } = {},
     key = "bulk"
   ) => {
+    if (!selectedCam || !selectedCam.mapped) return;
     setDownloadingKey(key);
     setError(null);
     setNotice(null);
@@ -145,7 +165,7 @@ export function PlaybackScreen() {
       const isFull = startTime === "00:00" && (endTime === "23:59" || endTime === "23:59:59");
       const effMode = mode === "segment" ? "segment" : isFull ? "full_day" : "range";
       const ticket = await api.createNvrDownloadTicket({
-        channel: selectedChannel,
+        camera_id: selectedCam.camera_id,
         date: dateStr,
         mode: effMode,
         start_time: startTime,
@@ -154,11 +174,11 @@ export function PlaybackScreen() {
       });
       const fullUrl = `${api.getBaseUrl()}${ticket.download_url}`;
       await Linking.openURL(fullUrl);
-      const msg = `${ticket.filename} (${ticket.estimated_size_human}) opened in Android Downloader.`;
+      const msg = `${ticket.filename} (${ticket.estimated_size_human}) opened in Downloader for ${selectedCam.camera_id} only.`;
       setNotice(msg);
       Alert.alert("Download Started", msg);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to start NVR download");
+      setError(err instanceof Error ? err.message : "Failed to start camera download");
     } finally {
       setDownloadingKey("");
     }
@@ -170,49 +190,69 @@ export function PlaybackScreen() {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.brandCyan} />}
     >
-      {/* NVR Status Card */}
+      {/* Status Header */}
       <View style={styles.card}>
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>NVR Direct Playback</Text>
+            <Text style={styles.title}>Camera Playback Download</Text>
             <Text style={styles.subtitle}>
-              {loadingStatus
-                ? "Checking NVR storage..."
-                : nvrStatus?.connected
-                  ? `${nvrStatus.device_name || "NVR"} (${nvrStatus.model || "Recorder"})`
-                  : nvrStatus?.error || "Recorder offline"}
+              {loadingList
+                ? "Loading mapped cameras..."
+                : selectedCam?.mapped
+                  ? `${selectedCam.camera_id} (${selectedCam.camera_name}) • ${selectedCam.nvr_name || "NVR"} CH ${String(selectedCam.nvr_channel || 1).padStart(2, "0")}`
+                  : selectedCam
+                    ? `${selectedCam.camera_id} is not mapped to an NVR yet`
+                    : "Select a camera"}
             </Text>
           </View>
           <View
             style={[
               styles.pill,
-              { backgroundColor: nvrStatus?.connected ? COLORS.emeraldBg : COLORS.dangerBg },
+              {
+                backgroundColor: selectedCam?.nvr_connected
+                  ? COLORS.emeraldBg
+                  : selectedCam?.mapped
+                    ? COLORS.dangerBg
+                    : COLORS.amberBg,
+              },
             ]}
           >
             <Text
               style={[
                 styles.pillText,
-                { color: nvrStatus?.connected ? COLORS.brandEmerald : COLORS.coral },
+                {
+                  color: selectedCam?.nvr_connected
+                    ? COLORS.brandEmerald
+                    : selectedCam?.mapped
+                      ? COLORS.coral
+                      : COLORS.amber,
+                },
               ]}
             >
-              {loadingStatus ? "SYNC" : nvrStatus?.connected ? "ONLINE" : "OFFLINE"}
+              {loadingList
+                ? "SYNC"
+                : selectedCam?.nvr_connected
+                  ? "NVR ONLINE"
+                  : selectedCam?.mapped
+                    ? "OFFLINE"
+                    : "UNMAPPED"}
             </Text>
           </View>
         </View>
 
-        {nvrStatus?.connected && nvrStatus.storage && (
+        {selectedCam?.nvr_connected && selectedCam.nvr_storage && (
           <View style={styles.storageWrap}>
             <View style={styles.rowBetween}>
-              <Text style={styles.metaText}>NVR HDD Storage</Text>
+              <Text style={styles.metaText}>{selectedCam.nvr_model || "NVR"} Storage</Text>
               <Text style={styles.metaText}>
-                {nvrStatus.storage.free_human} free / {nvrStatus.storage.total_human}
+                {selectedCam.nvr_storage.free_human} free / {selectedCam.nvr_storage.total_human}
               </Text>
             </View>
             <View style={styles.barBg}>
               <View
                 style={[
                   styles.barFill,
-                  { width: `${Math.min(100, nvrStatus.storage.used_percent || 0)}%` },
+                  { width: `${Math.min(100, selectedCam.nvr_storage.used_percent || 0)}%` },
                 ]}
               />
             </View>
@@ -231,206 +271,228 @@ export function PlaybackScreen() {
         </View>
       )}
 
-      {/* Channel Picker */}
-      <Text style={styles.sectionLabel}>1. CAMERA CHANNEL</Text>
+      {/* 1. Select Camera */}
+      <Text style={styles.sectionLabel}>1. SELECT CAMERA</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-        {(nvrStatus?.channels || []).map((ch) => {
-          const active = ch.id === selectedChannel;
+        {cameras.map((cam) => {
+          const active = cam.camera_id === selectedCamId;
+          const dotColor = !cam.mapped
+            ? COLORS.amber
+            : cam.nvr_connected && cam.nvr_channel_online
+              ? COLORS.brandEmerald
+              : COLORS.textMuted;
           return (
             <Pressable
-              key={ch.id}
-              onPress={() => handleSelectChannel(ch.id)}
+              key={cam.camera_id}
+              onPress={() => handleSelectCamera(cam)}
               style={[styles.channelChip, active && styles.channelChipActive]}
             >
-              <View
-                style={[
-                  styles.dot,
-                  { backgroundColor: ch.online ? COLORS.brandEmerald : COLORS.textMuted },
-                ]}
-              />
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                CH{String(ch.id).padStart(2, "0")} • {ch.name}
-              </Text>
+              <View style={[styles.dot, { backgroundColor: dotColor }]} />
+              <View>
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                  {cam.camera_id} • {cam.camera_name}
+                </Text>
+                <Text style={{ color: COLORS.textMuted, fontSize: 10 }}>
+                  {cam.mapped
+                    ? `${cam.nvr_name || "NVR"} CH ${String(cam.nvr_channel).padStart(2, "0")}`
+                    : "Not mapped yet"}
+                </Text>
+              </View>
             </Pressable>
           );
         })}
       </ScrollView>
 
-      {/* Date & Time Range */}
-      <Text style={styles.sectionLabel}>2. DATE & TIME RANGE</Text>
-      <View style={styles.card}>
-        <View style={styles.chipRow}>
-          {[
-            { label: "Today", days: 0 },
-            { label: "Yesterday", days: 1 },
-            { label: "2 Days Ago", days: 2 },
-          ].map((d) => {
-            const val = dateFromDaysAgo(d.days);
-            const active = dateStr === val;
-            return (
-              <Pressable
-                key={d.label}
-                onPress={() => handleSelectDate(val)}
-                style={[styles.smallChip, active && styles.smallChipActive]}
-              >
-                <Text style={[styles.smallChipText, active && styles.chipTextActive]}>{d.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <View style={styles.dateStepper}>
-          <Pressable style={styles.stepBtn} onPress={() => handleSelectDate(shiftDate(dateStr, -1))}>
-            <Ionicons name="chevron-back" size={18} color={COLORS.textPrimary} />
-          </Pressable>
-          <Text style={styles.dateValue}>{dateStr}</Text>
-          <Pressable style={styles.stepBtn} onPress={() => handleSelectDate(shiftDate(dateStr, 1))}>
-            <Ionicons name="chevron-forward" size={18} color={COLORS.textPrimary} />
-          </Pressable>
-        </View>
-
-        <View style={[styles.chipRow, { marginTop: 10 }]}>
-          {TIME_WINDOWS.map((w) => {
-            const active = startTime === w.start && endTime === w.end;
-            return (
-              <Pressable
-                key={w.id}
-                onPress={() => handleSelectWindow(w.start, w.end)}
-                style={[styles.smallChip, active && styles.smallChipActive]}
-              >
-                <Text style={[styles.smallChipText, active && styles.chipTextActive]}>{w.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <View style={styles.timeInputRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.inputLabel}>Start (HH:MM)</Text>
-            <TextInput
-              style={styles.input}
-              value={startTime}
-              onChangeText={setStartTime}
-              placeholder="00:00"
-              placeholderTextColor={COLORS.textMuted}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.inputLabel}>End (HH:MM)</Text>
-            <TextInput
-              style={styles.input}
-              value={endTime}
-              onChangeText={setEndTime}
-              placeholder="23:59"
-              placeholderTextColor={COLORS.textMuted}
-            />
-          </View>
-          <Pressable
-            style={styles.searchBtn}
-            onPress={() => searchRecordings(selectedChannel, dateStr, startTime, endTime)}
-          >
-            <Ionicons name="search" size={16} color={COLORS.navyDeep} />
-            <Text style={styles.searchBtnText}>Search</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      {/* 24-Hour Coverage Strip & Primary Download Button */}
-      <Text style={styles.sectionLabel}>3. 24-HOUR COVERAGE & DIRECT DOWNLOAD</Text>
-      <View style={styles.card}>
-        <Text style={styles.metaText}>
-          {loadingRec
-            ? "Scanning NVR disk..."
-            : recordings
-              ? `${recordings.segment_count} segment${recordings.segment_count === 1 ? "" : "s"} • ${formatDuration(recordings.total_duration_seconds)} • ${recordings.total_size_human}`
-              : "Tap Search to view recordings."}
-        </Text>
-
-        <View style={styles.hoursGrid}>
-          {Array.from({ length: 24 }, (_, hr) => {
-            const b = recordings?.hourly_summary?.find((h) => h.hour === hr);
-            const hasRec = Boolean(b?.has_recording);
-            const hh = String(hr).padStart(2, "0");
-            return (
-              <Pressable
-                key={hr}
-                onPress={() => handleSelectWindow(`${hh}:00`, `${hh}:59`)}
-                style={[styles.hourBox, hasRec && styles.hourBoxActive]}
-              >
-                <Text style={[styles.hourText, hasRec && { color: COLORS.textPrimary }]}>{hh}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <Pressable
-          style={[
-            styles.primaryBtn,
-            (!recordings || recordings.segment_count === 0 || !!downloadingKey) && styles.btnDisabled,
-          ]}
-          disabled={!recordings || recordings.segment_count === 0 || !!downloadingKey}
-          onPress={() => startDownload("full_day", {}, "bulk")}
-        >
-          {downloadingKey === "bulk" ? (
-            <ActivityIndicator color={COLORS.navyDeep} />
-          ) : (
-            <>
-              <Ionicons name="cloud-download-outline" size={18} color={COLORS.navyDeep} />
-              <Text style={styles.primaryBtnText}>
-                Download {startTime === "00:00" && endTime === "23:59" ? "Full Day (1-Day)" : "Selected Range"} MP4 (
-                {recordings?.total_size_human || "0 B"})
-              </Text>
-            </>
-          )}
-        </Pressable>
-      </View>
-
-      {/* Segment List */}
-      <Text style={styles.sectionLabel}>RECORDING SEGMENTS</Text>
-      {loadingRec ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator color={COLORS.brandCyan} />
-        </View>
-      ) : !recordings || recordings.segments.length === 0 ? (
+      {/* Unmapped guidance */}
+      {selectedCam && !selectedCam.mapped ? (
         <View style={styles.card}>
-          <Text style={styles.metaText}>
-            No recordings on CH{String(selectedChannel).padStart(2, "0")} for {dateStr} ({startTime} - {endTime}). Try CH 02 or CH 03.
+          <Text style={styles.title}>{selectedCam.camera_id} Has No NVR Linked Yet</Text>
+          <Text style={[styles.metaText, { marginTop: 6, lineHeight: 18 }]}>
+            Open the Web Dashboard → NVR Playback → Manage NVRs & Mapping to link {selectedCam.camera_id} to its NVR IP and channel number.
           </Text>
         </View>
       ) : (
-        recordings.segments.map((seg) => {
-          const rKey = `seg-${seg.index}`;
-          return (
-            <View key={seg.playback_uri} style={styles.segCard}>
-              <View style={styles.rowBetween}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.segTitle}>
-                    #{seg.index} • {seg.start_clock} → {seg.end_clock}
-                  </Text>
-                  <Text style={styles.metaText}>
-                    {dateStr} • {formatDuration(seg.duration_seconds)} • {seg.size_human}
-                  </Text>
-                </View>
-                <Pressable
-                  style={styles.segDlBtn}
-                  disabled={!!downloadingKey}
-                  onPress={() =>
-                    startDownload(
-                      "segment",
-                      { playback_uri: seg.playback_uri, segment_index: seg.index },
-                      rKey
-                    )
-                  }
-                >
-                  <Ionicons name="download-outline" size={15} color={COLORS.brandCyan} />
-                  <Text style={styles.segDlText}>
-                    {downloadingKey === rKey ? "..." : "MP4"}
-                  </Text>
-                </Pressable>
-              </View>
+        <>
+          {/* 2. Date & Time Range */}
+          <Text style={styles.sectionLabel}>2. DATE & TIME WINDOW FOR {selectedCamId}</Text>
+          <View style={styles.card}>
+            <View style={styles.chipRow}>
+              {[
+                { label: "Today", days: 0 },
+                { label: "Yesterday", days: 1 },
+                { label: "2 Days Ago", days: 2 },
+              ].map((d) => {
+                const val = dateFromDaysAgo(d.days);
+                const active = dateStr === val;
+                return (
+                  <Pressable
+                    key={d.label}
+                    onPress={() => handleSelectDate(val)}
+                    style={[styles.smallChip, active && styles.smallChipActive]}
+                  >
+                    <Text style={[styles.smallChipText, active && styles.chipTextActive]}>{d.label}</Text>
+                  </Pressable>
+                );
+              })}
             </View>
-          );
-        })
+
+            <View style={styles.dateStepper}>
+              <Pressable style={styles.stepBtn} onPress={() => handleSelectDate(shiftDate(dateStr, -1))}>
+                <Ionicons name="chevron-back" size={18} color={COLORS.textPrimary} />
+              </Pressable>
+              <Text style={styles.dateValue}>{dateStr}</Text>
+              <Pressable style={styles.stepBtn} onPress={() => handleSelectDate(shiftDate(dateStr, 1))}>
+                <Ionicons name="chevron-forward" size={18} color={COLORS.textPrimary} />
+              </Pressable>
+            </View>
+
+            <View style={[styles.chipRow, { marginTop: 10 }]}>
+              {TIME_WINDOWS.map((w) => {
+                const active = startTime === w.start && endTime === w.end;
+                return (
+                  <Pressable
+                    key={w.id}
+                    onPress={() => handleSelectWindow(w.start, w.end)}
+                    style={[styles.smallChip, active && styles.smallChipActive]}
+                  >
+                    <Text style={[styles.smallChipText, active && styles.chipTextActive]}>{w.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={styles.timeInputRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.inputLabel}>Start (HH:MM)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={startTime}
+                  onChangeText={setStartTime}
+                  placeholder="00:00"
+                  placeholderTextColor={COLORS.textMuted}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.inputLabel}>End (HH:MM)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={endTime}
+                  onChangeText={setEndTime}
+                  placeholder="23:59"
+                  placeholderTextColor={COLORS.textMuted}
+                />
+              </View>
+              <Pressable
+                style={styles.searchBtn}
+                onPress={() => searchRecordings(selectedCam, dateStr, startTime, endTime)}
+              >
+                <Ionicons name="search" size={16} color={COLORS.navyDeep} />
+                <Text style={styles.searchBtnText}>Search</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* 3. Coverage & Single-Camera Download */}
+          <Text style={styles.sectionLabel}>3. {selectedCamId} ONLY — 24H COVERAGE & DOWNLOAD</Text>
+          <View style={styles.card}>
+            <Text style={styles.metaText}>
+              {loadingRec
+                ? `Scanning ${selectedCamId} recordings...`
+                : recordings
+                  ? `${selectedCamId}: ${recordings.segment_count} segment${recordings.segment_count === 1 ? "" : "s"} • ${formatDuration(recordings.total_duration_seconds)} • ${recordings.total_size_human}`
+                  : `Tap Search to view ${selectedCamId} recordings.`}
+            </Text>
+
+            <View style={styles.hoursGrid}>
+              {Array.from({ length: 24 }, (_, hr) => {
+                const b = recordings?.hourly_summary?.find((h) => h.hour === hr);
+                const hasRec = Boolean(b?.has_recording);
+                const hh = String(hr).padStart(2, "0");
+                return (
+                  <Pressable
+                    key={hr}
+                    onPress={() => handleSelectWindow(`${hh}:00`, `${hh}:59`)}
+                    style={[styles.hourBox, hasRec && styles.hourBoxActive]}
+                  >
+                    <Text style={[styles.hourText, hasRec && { color: COLORS.textPrimary }]}>{hh}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Pressable
+              style={[
+                styles.primaryBtn,
+                (!recordings || recordings.segment_count === 0 || !!downloadingKey) && styles.btnDisabled,
+              ]}
+              disabled={!recordings || recordings.segment_count === 0 || !!downloadingKey}
+              onPress={() => startDownload("full_day", {}, "bulk")}
+            >
+              {downloadingKey === "bulk" ? (
+                <ActivityIndicator color={COLORS.navyDeep} />
+              ) : (
+                <>
+                  <Ionicons name="cloud-download-outline" size={18} color={COLORS.navyDeep} />
+                  <Text style={styles.primaryBtnText}>
+                    Download {selectedCamId} Only — {startTime === "00:00" && endTime === "23:59" ? "Full Day" : "Range"} MP4 (
+                    {recordings?.total_size_human || "0 B"})
+                  </Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+
+          {/* Segment List */}
+          <Text style={styles.sectionLabel}>{selectedCamId} SEGMENTS</Text>
+          {loadingRec ? (
+            <View style={styles.centerBox}>
+              <ActivityIndicator color={COLORS.brandCyan} />
+            </View>
+          ) : !recordings || recordings.segments.length === 0 ? (
+            <View style={styles.card}>
+              <Text style={styles.metaText}>
+                No recordings stored on the NVR for {selectedCamId} on {dateStr} ({startTime} - {endTime}).
+                {selectedCamId === "CAM01"
+                  ? " Check that recording schedule is enabled for CAM01 on the NVR, or try Dec 14."
+                  : ""}
+              </Text>
+            </View>
+          ) : (
+            recordings.segments.map((seg) => {
+              const rKey = `seg-${seg.index}`;
+              return (
+                <View key={seg.playback_uri} style={styles.segCard}>
+                  <View style={styles.rowBetween}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.segTitle}>
+                        {selectedCamId} #{seg.index} • {seg.start_clock} → {seg.end_clock}
+                      </Text>
+                      <Text style={styles.metaText}>
+                        {dateStr} • {formatDuration(seg.duration_seconds)} • {seg.size_human}
+                      </Text>
+                    </View>
+                    <Pressable
+                      style={styles.segDlBtn}
+                      disabled={!!downloadingKey}
+                      onPress={() =>
+                        startDownload(
+                          "segment",
+                          { playback_uri: seg.playback_uri, segment_index: seg.index },
+                          rKey
+                        )
+                      }
+                    >
+                      <Ionicons name="download-outline" size={15} color={COLORS.brandCyan} />
+                      <Text style={styles.segDlText}>
+                        {downloadingKey === rKey ? "..." : `${selectedCamId} MP4`}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </>
       )}
     </ScrollView>
   );
@@ -467,7 +529,7 @@ const styles = StyleSheet.create({
   channelChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 10,
@@ -554,7 +616,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   btnDisabled: { opacity: 0.45 },
-  primaryBtnText: { color: COLORS.navyDeep, fontSize: 13, fontWeight: "800" },
+  primaryBtnText: { color: COLORS.navyDeep, fontSize: 12, fontWeight: "800" },
   centerBox: { padding: 24, alignItems: "center" },
   segCard: {
     backgroundColor: COLORS.bgCard,
@@ -568,12 +630,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: COLORS.brandCyan,
     backgroundColor: COLORS.cyanBg,
   },
-  segDlText: { color: COLORS.brandCyan, fontSize: 12, fontWeight: "800" },
+  segDlText: { color: COLORS.brandCyan, fontSize: 11, fontWeight: "800" },
 });

@@ -3,6 +3,7 @@ import {
   CameraConfigItem,
   LiveDiagnosticsResponse,
   NetraEvent,
+  NvrCamerasResponse,
   NvrDownloadTicketRequest,
   NvrDownloadTicketResponse,
   NvrRecordingsResponse,
@@ -282,6 +283,25 @@ export class NetraApiClient {
 
   async getNvrStatus(): Promise<NvrStatusResponse> {
     return this.request("/api/v1/nvr/status", {}, 15000);
+  }
+
+  async getNvrCameras(): Promise<NvrCamerasResponse> {
+    return this.request("/api/v1/nvr/cameras", {}, 15000);
+  }
+
+  async getNvrRecordingsByCamera(
+    cameraId: string,
+    date: string,
+    startTime = "00:00",
+    endTime = "23:59"
+  ): Promise<NvrRecordingsResponse> {
+    const q = new URLSearchParams({
+      camera_id: cameraId,
+      date,
+      start_time: startTime,
+      end_time: endTime,
+    });
+    return this.request(`/api/v1/nvr/recordings?${q.toString()}`, {}, 20000);
   }
 
   async getNvrRecordings(
